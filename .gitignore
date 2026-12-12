@@ -1,0 +1,11 @@
+kulcs.pem
+*.pem
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+.DS_Store
+~$*.docx
+*.docx
+AjanlottJegy.pdf

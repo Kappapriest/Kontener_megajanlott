@@ -1,0 +1,56 @@
+python:
+  image:
+    repository: gdani0/python-homework
+    tag: "1.0"
+    pullPolicy: IfNotPresent
+  replicas: 2
+  containerPort: 5000
+  service:
+    type: ClusterIP
+    port: 5050
+  resources:
+    requests:
+      cpu: "100m"
+      memory: "128Mi"
+    limits:
+      cpu: "500m"
+      memory: "256Mi"
+
+hpa:
+  minReplicas: 2
+  maxReplicas: 5
+  targetCPUUtilizationPercentage: 50
+
+nginx:
+  image:
+    repository: nginx
+    tag: "1.27-alpine"
+    pullPolicy: IfNotPresent
+  replicas: 1
+  containerPort: 80
+  service:
+    type: NodePort
+    port: 80
+    nodePort: 31415
+  resources:
+    requests:
+      cpu: "50m"
+      memory: "64Mi"
+    limits:
+      cpu: "250m"
+      memory: "128Mi"
+  pageTitle: "Kubernetes Two-Tier Web Application (B31XRS)"
+
+loadGenerator:
+  replicas: 1
+  resources:
+    requests:
+      cpu: "50m"
+      memory: "64Mi"
+    limits:
+      cpu: "200m"
+      memory: "128Mi"
+  config:
+    requestInterval: 1
+    computeDuration: 5
+    concurrentRequests: 3
