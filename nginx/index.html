@@ -2,89 +2,30 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Kubernetes Two-Tier Web Application - B31XRS</title>
-  <style>
-    body {
-      font-family: Arial, sans-serif;
-      max-width: 760px;
-      margin: 40px auto;
-      padding: 0 20px;
-      background: #f5f7fa;
-      color: #222;
-    }
-    h1 {
-      color: #1f4e79;
-    }
-    .card {
-      background: #fff;
-      border-radius: 8px;
-      padding: 20px;
-      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
-    }
-    .actions {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 10px;
-      margin: 16px 0;
-    }
-    button {
-      padding: 10px 16px;
-      border: none;
-      border-radius: 6px;
-      background: #1f4e79;
-      color: #fff;
-      cursor: pointer;
-      font-size: 14px;
-    }
-    button:hover {
-      background: #163a5c;
-    }
-    .links {
-      margin-top: 12px;
-      font-size: 14px;
-    }
-    .links a {
-      margin-right: 14px;
-      color: #1f4e79;
-    }
-    pre {
-      background: #1e1e1e;
-      color: #d4d4d4;
-      padding: 16px;
-      border-radius: 6px;
-      overflow-x: auto;
-      min-height: 90px;
-    }
-  </style>
 </head>
 <body>
-  <div class="card">
-    <h1>Kubernetes Two-Tier Web Application (B31XRS)</h1>
-    <p>Nginx Reverse Proxy &rarr; Python Flask Backend</p>
+  <h1>Kubernetes Two-Tier Web Application - B31XRS</h1>
 
-    <div class="actions">
-      <button onclick="callEndpoint('/api/message')">Get Backend Message</button>
-      <button onclick="callEndpoint('/api/info')">Get Backend Info</button>
-      <button onclick="callEndpoint('/api/compute?seconds=5')">Run CPU Computation (5s)</button>
-    </div>
+  <p>
+    <button onclick="callEndpoint('/api/message')">Get Backend Message</button>
+    <button onclick="callEndpoint('/api/info')">Get Backend Info</button>
+    <button onclick="callEndpoint('/api/compute?seconds=5')">Run CPU Computation (5s)</button>
+  </p>
 
-    <div class="links">
-      Direct links:
-      <a href="/api/message">/api/message</a>
-      <a href="/api/info">/api/info</a>
-      <a href="/api/compute?seconds=5">/api/compute?seconds=5</a>
-      <a href="/health">/health</a>
-    </div>
+  <ul>
+    <li><a href="/api/message">/api/message</a></li>
+    <li><a href="/api/info">/api/info</a></li>
+    <li><a href="/api/compute?seconds=5">/api/compute?seconds=5</a></li>
+    <li><a href="/health">/health</a></li>
+  </ul>
 
-    <h3>Response:</h3>
-    <pre id="output">Click a button above to call the Python backend...</pre>
-  </div>
+  <pre id="output"></pre>
 
   <script>
     async function callEndpoint(url) {
       const output = document.getElementById("output");
-      output.textContent = "Loading " + url + " ...";
+      output.textContent = "Loading...";
       try {
         const res = await fetch(url);
         const text = await res.text();
