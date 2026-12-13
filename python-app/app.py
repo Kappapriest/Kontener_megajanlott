@@ -43,7 +43,7 @@ def calculate_primes_for_duration(duration_seconds: float) -> tuple[int, float]:
 def get_message():
     return jsonify(
         {
-            "message": "Hello from Python!",
+            "message": "Hello from Python v2.0!",
             "application": "Kubernetes homework",
         }
     )
@@ -54,7 +54,7 @@ def get_info():
     return jsonify(
         {
             "hostname": socket.gethostname(),
-            "version": os.getenv("APP_VERSION", "1.0"),
+            "version": os.getenv("APP_VERSION", "2.0"),
         }
     )
 
