@@ -1,158 +1,170 @@
-# Multi-Component Cloud Native Application (B31XRS)
+# Többkomponensű felhőnatív alkalmazás
 
-Two-tier cloud-native web application built with Nginx, Python (Flask), Kubernetes Horizontal Pod Autoscaler (HPA), and Helm, deployed into namespace `b31xrs`.
+Kétszintű webalkalmazás Nginx, Python (Flask), Kubernetes HPA és Helm segítségével, a `b31xrs` névtérben telepítve.
 
-## 1. Application overview
+## 1. Alkalmazás áttekintése
 
-The system consists of three Kubernetes workloads using two container images:
+- **Nginx Frontend (`nginx-frontend`)**: Kiszolgálja az `index.html` oldalt a `/` útvonalon, és reverse proxyként továbbítja az `/api/*` és `/health` kéréseket a `http://python-backend:5050` címre Kubernetes Service DNS-en keresztül. Külső elérése a `31415`-ös NodePorton történik.
+- **Python Backend (`python-backend`)**: Flask alkalmazás (`gdani0/python-homework`), `APP_MODE=server` módban fut az `5000`-es porton (ClusterIP `5050`), és biztosítja az `/api/message`, `/api/info`, `/api/compute` és `/health` végpontokat.
+- **Terhelésgenerátor (`python-load-generator`)**: **Ugyanazt a Docker image-et** használja `APP_MODE=load-generator` módban; paramétereit a `load-generator-config` ConfigMapből kapja, és párhuzamos HTTP kérésekkel terheli az `/api/compute` végpontot.
 
-1. **Nginx Frontend (`nginx-frontend`)**: Serves an interactive HTML page on `/` and acts as a reverse proxy forwarding `/api/*` and `/health` requests to the Python backend via Kubernetes Service DNS. Exposed externally through a `NodePort` Service on port `31415`.
-2. **Python Backend (`python-backend`)**: Flask application running in `APP_MODE=server` on port `5000` (exposed internally via a `ClusterIP` Service on port `5050`). Provides `/api/message`, `/api/info`, `/api/compute`, and `/health` endpoints.
-3. **Python Load Generator (`python-load-generator`)**: Uses the **same Docker image** as the backend (`gdani0/python-homework:1.0`) with `APP_MODE=load-generator`. Reads its workload parameters from a `ConfigMap` and sends concurrent HTTP requests directly to `http://python-backend:5050/api/compute` to generate CPU load.
-
-## 2. Architecture
+## 2. Architektúra
 
 ```text
-Browser / HTTP Client
-        |
-        | HTTP (NodePort :31415)
-        v
-+-------------------------------+
-|  Service: nginx-frontend      |  (NodePort 80 -> 31415)
-+-------------------------------+
-        |
-        v
-+-------------------------------+       ConfigMap: nginx-config
-|  Deployment: nginx-frontend   | <---- (nginx.conf, index.html)
-|  1 replica                    |
-+-------------------------------+
-        |
-        | Internal DNS: http://python-backend:5050
-        v
-+-------------------------------+
-|  Service: python-backend      |  (ClusterIP 5050 -> 5000)
-+-------------------------------+
-        ^                       |
-        |                       v
-        |               +-------------------------------+
-        |               |  Deployment: python-backend   | <--- HPA (python-hpa: 2..5 replicas, 50% CPU)
-        |               |  2..5 replicas                |
-        |               +-------------------------------+
-        |
-+-------------------------------+       ConfigMap: load-generator-config
-|  Deployment:                  | <---- (BACKEND_URL, REQUEST_INTERVAL,
-|  python-load-generator        |        COMPUTE_DURATION, CONCURRENT_REQUESTS)
-|  1 replica                    |
-+-------------------------------+
+Böngésző / Kliens --(:31415 NodePort)--> nginx-frontend --(ClusterIP :5050)--> python-backend (2..5 Pod) <-- HPA (50% CPU)
+                                                                                       ^
+python-load-generator (ConfigMap) -----------------------------------------------------+
 ```
 
-## 3. Docker image creation
-
-Build and push version `1.0` (and later `2.0` for rolling update testing) from `python-app/`:
+## 3. Docker image készítése
 
 ```bash
-cd python-app
-docker build -t gdani0/python-homework:1.0 .
+docker build -t gdani0/python-homework:1.0 ./python-app
 docker push gdani0/python-homework:1.0
-```
 
-For the rolling update experiment (Section 8.2):
-
-```bash
-docker build -t gdani0/python-homework:2.0 .
+# Frissített image a rolling update teszthez (8.2)
+docker build -t gdani0/python-homework:2.0 ./python-app
 docker push gdani0/python-homework:2.0
 ```
 
-## 4. Kubernetes deployment
-
-Create the namespace (if not already present) and apply all manifests in `k8s/`:
+## 4. Kubernetes telepítés
 
 ```bash
-kubectl create namespace b31xrs --dry-run=client -o yaml | kubectl apply -f -
-kubectl apply -f k8s/ -n b31xrs
-kubectl get all -n b31xrs
+kubectl config set-context --current --namespace=b31xrs
+kubectl apply -f k8s/
+kubectl get pods,svc,hpa -n b31xrs -o wide
 ```
 
-## 5. Load generation
+## 5. Terhelésgenerálás
 
-The load generator is configured through the `load-generator-config` ConfigMap and injected as environment variables via `envFrom`:
-
-- `BACKEND_URL`: Target ClusterIP Service URL (`http://python-backend:5050`)
-- `REQUEST_INTERVAL`: Pause between request batches in seconds (default `"1"`)
-- `COMPUTE_DURATION`: `seconds` parameter sent to `/api/compute` (default `"5"`)
-- `CONCURRENT_REQUESTS`: Number of concurrent requests per batch using `ThreadPoolExecutor` (default `"3"`)
-
-After updating the ConfigMap, restart the deployment so the container picks up the new environment variables:
+A terhelés a `load-generator-config` ConfigMapből (`BACKEND_URL`, `REQUEST_INTERVAL`, `COMPUTE_DURATION`, `CONCURRENT_REQUESTS`) vezérelhető, amely `envFrom`-on keresztül kerül be a konténerbe. A ConfigMap módosítása után újra kell indítani a Deploymentet:
 
 ```bash
 kubectl rollout restart deployment/python-load-generator -n b31xrs
 ```
 
-## 6. Resource management
+## 6. Erőforrás-kezelés
 
-| Component | CPU Request | CPU Limit | Memory Request | Memory Limit |
-| --- | --- | --- | --- | --- |
-| `python-backend` | `100m` | `500m` | `128Mi` | `256Mi` |
-| `nginx-frontend` | `50m` | `250m` | `64Mi` | `128Mi` |
-| `python-load-generator` | `50m` | `200m` | `64Mi` | `128Mi` |
+| Komponens | CPU Request / Limit | Memória Request / Limit |
+| --- | --- | --- |
+| `python-backend` | `100m` / `500m` | `128Mi` / `256Mi` |
+| `nginx-frontend` | `50m` / `250m` | `64Mi` / `128Mi` |
+| `python-load-generator` | `50m` / `200m` | `64Mi` / `128Mi` |
 
-### Key Concepts
-
-1. **Difference between CPU requests and CPU limits**: A *request* is the guaranteed minimum CPU reserved for scheduling a Pod on a node. A *limit* is the hard upper cap on how much CPU the container is allowed to consume.
-2. **Exceeding CPU limit**: CPU is a compressible resource. When a container tries to use more CPU than its limit, the Linux kernel (CFS quota) **throttles** it rather than killing it.
-3. **Exceeding memory limit**: Memory is non-compressible. When a container exceeds its memory limit, the kernel terminates the process with an **OOMKilled** (`Out Of Memory`, exit code `137`) error and Kubernetes restarts the container according to its restart policy.
-4. **Why CPU requests are important for HPA**: HPA calculates `averageUtilization` as `(current CPU usage / CPU request) * 100%`. Without a CPU request defined on the target Pods, HPA cannot compute percentage utilization and will fail to scale.
-5. **Highest CPU consumer under high load**: `python-backend` consumes the most CPU, because it executes the prime-number computation loop on `/api/compute`.
+- **Request vs. limit**: A request az ütemezéshez garantált minimum erőforrás, a limit a felső korlát.
+- **CPU limit túllépése**: A CPU tömöríthető erőforrás, ezért a kernel lefojtja (throttling) a konténert, nem állítja le.
+- **Memória limit túllépése**: A kernel `OOMKilled` (exit code `137`) hibával leállítja a folyamatot, és a Kubernetes újraindítja a konténert.
+- **Miért fontos a CPU request a HPA-hoz**: A HPA a kihasználtságot a `(jelenlegi használat / request) * 100%` képlettel számolja; request nélkül nem tud skálázni.
+- **Legnagyobb CPU-fogyasztó**: A `python-backend`, mivel az végzi a prímszám-számítást.
 
 ## 7. HPA
 
-The `python-hpa` resource (`autoscaling/v2`) targets `Deployment/python-backend`, maintains between `2` and `5` replicas, and scales based on an average CPU utilization target of `50%` (i.e. `50m` per Pod against the `100m` CPU request).
+A `python-hpa` (`autoscaling/v2`) a `Deployment/python-backend` replikaszámát `2` és `5` között szabályozza `50%`-os átlagos CPU-kihasználtsági céllal (`50m` a `100m`-es requesthez képest). Nagy terhelésnél felskáláz 5 replikára, csökkenő terhelésnél pedig a stabilizációs ablak lejárta után visszaskáláz 2-re.
 
-- When load increases and average CPU usage across backend Pods exceeds `50m`, HPA calculates the desired replica count (`ceil[currentReplicas * (currentMetricValue / desiredMetricValue)]`) and scales up to at most `5` Pods.
-- When load decreases, HPA waits for the stabilization window (default 5 minutes for scale-down) and scales the Deployment back down to `2` replicas.
+## 8. Hibatűrés
 
-## 8. Fault tolerance
-
-- **Role of a Deployment**: Manages declarative updates, rolling upgrades, rollbacks, and owns ReplicaSets to maintain the desired application state.
-- **Role of a ReplicaSet**: Ensures that a specified number of identical Pod replicas are running at any given time; if a Pod fails or is deleted, the ReplicaSet immediately creates a replacement Pod.
-- **Role of a Service**: Provides a stable virtual IP, DNS name, and load balancing across healthy backend Pods (via `readinessProbe`), decoupling clients from ephemeral Pod IPs.
-- **Why deleting a Pod does not break the application**: The ReplicaSet detects the drop below the desired replica count and schedules a new Pod, while the Service temporarily routes traffic only to remaining healthy Pods.
-- **Effect on HPA when a Python Pod is deleted**: The ReplicaSet restores the Pod count to the HPA's current desired replica target. While the replacement Pod starts up, total load is distributed across fewer Pods, which may temporarily increase per-Pod CPU utilization until the new Pod becomes Ready.
+- **Deployment**: Deklaratív módon kezeli az alkalmazás állapotát, a rolling update-eket, a rollbackeket és a ReplicaSeteket.
+- **ReplicaSet**: Fenntartja az elvárt Pod-számot, és törlés esetén azonnal új Podot indít.
+- **Service**: Állandó virtuális IP-t, DNS-nevet és terheléselosztást biztosít a Ready Podok között.
+- **Miért nem törik el az alkalmazás Pod törlésekor**: A ReplicaSet pótolja a kieső Podot, miközben a Service a forgalmat a működő Podokra irányítja.
+- **Hatás a HPA-ra**: A kívánt replikaszám változatlan marad, a ReplicaSet létrehozza a csere-Podot, az indulásig pedig a többi Podra átmenetileg nagyobb terhelés jut.
 
 ## 9. Helm
 
-The Helm chart `b31xrshw` is located in `./helm/webapp` and deploys all 8 Kubernetes resources with parameters configurable via `values.yaml`.
+A `b31xrshw` chart a `./helm/webapp` mappában található, és mind a 8 Kubernetes erőforrást tartalmazza `values.yaml`-ból állítható paraméterekkel.
 
-- **Validate & render:**
-  ```bash
-  helm lint ./helm/webapp
-  helm template webapp ./helm/webapp --namespace b31xrs
-  ```
-- **Install or upgrade (single command):**
-  ```bash
-  ./deploy.sh
-  ```
-- **Inspect release:**
-  ```bash
-  helm list -n b31xrs
-  helm status webapp -n b31xrs
-  helm get values webapp -n b31xrs
-  ```
-- **Uninstall:**
-  ```bash
-  helm uninstall webapp -n b31xrs
-  ```
-  Uninstalling removes all Kubernetes resources managed by the `webapp` Helm release (Deployments, Services, ConfigMaps, HPA). The `b31xrs` namespace itself is **not** deleted by `helm uninstall` (because it was created via `--create-namespace` rather than as a chart-managed resource), allowing clean re-deployment with `./deploy.sh`.
+```bash
+helm lint ./helm/webapp
+helm template webapp ./helm/webapp --namespace b31xrs
+./deploy.sh                                  # telepítés vagy frissítés a b31xrs névtérbe
+helm list -n b31xrs
+helm status webapp -n b31xrs
+helm uninstall webapp -n b31xrs
+```
 
-## 10. Test results
+A `helm uninstall` eltávolítja a release által létrehozott összes erőforrást, viszont a `b31xrs` névtér `Active` állapotban megmarad, mert a `--create-namespace` opcióval jött létre, nem chart-erőforrásként.
 
-> **Note:** Terminal outputs and screenshots from the live cluster experiments will be added below during verification.
+## 10. Teszteredmények
 
-- [ ] Working Nginx frontend (`http://<NODE-IP>:31415`)
-- [ ] Successful `/api/message` and `/api/compute` responses
-- [ ] Multiple distinct backend hostnames from `/api/info`
-- [ ] `kubectl top pods -n b31xrs` under low / medium / high load
-- [ ] HPA scale-up (2 -> up to 5 replicas) and scale-down (back to 2 replicas)
-- [ ] Pod deletion & automatic recovery (backend and frontend)
-- [ ] ConfigMap update & rolling update (`1.0` -> `2.0`)
-- [ ] Helm install, upgrade, and uninstall
+Jegyzőkönyvben a képeken is látszódnak a kimenetek
+
+### Nginx frontend és Python backend (`/`, `/api/message`, `/api/info`, `/api/compute`)
+
+```text
+$ curl -s http://10.254.3.176:31415/ | head -n 5
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Kubernetes Two-Tier Web Application - B31XRS</title>
+
+$ curl -s http://10.254.3.176:31415/api/message
+{"application":"Kubernetes homework","message":"Hello from Python!"}
+
+$ for i in 1 2 3 4 5 6; do curl -s http://10.254.3.176:31415/api/info; echo ""; done
+{"hostname":"python-backend-b885f7b88-cdpfm","version":"1.0"}
+{"hostname":"python-backend-b885f7b88-htv9z","version":"1.0"}
+{"hostname":"python-backend-b885f7b88-2mj99","version":"1.0"}
+
+$ curl -s "http://10.254.3.176:31415/api/compute?seconds=3"
+{"calculation":"prime numbers","execution_time":3.0,"hostname":"python-backend-b885f7b88-f4jqp","result":38095}
+```
+
+### Erőforrás-fogyasztás és HPA fel- / leskálázás
+
+```text
+$ kubectl top pods -n b31xrs
+NAME                                    CPU(cores)   MEMORY(bytes)
+nginx-frontend-676fb5cd4c-6sq58         0m           6Mi
+python-backend-b885f7b88-2mj99          100m         27Mi
+python-backend-b885f7b88-cdpfm          195m         27Mi
+python-backend-b885f7b88-f4jqp          274m         27Mi
+python-backend-b885f7b88-htv9z          345m         27Mi
+python-backend-b885f7b88-m92b6          35m          27Mi
+python-load-generator-b66bf94d4-6x9ld   2m           28Mi
+
+# Magas terhelés (felskálázás 2 -> 5):
+$ kubectl get hpa -n b31xrs
+NAME         REFERENCE                   TARGETS         MINPODS   MAXPODS   REPLICAS   AGE
+python-hpa   Deployment/python-backend   cpu: 189%/50%   2         5         5          34m
+
+# Alacsony terhelés (leskálázás 5 -> 2):
+$ kubectl get hpa -n b31xrs
+NAME         REFERENCE                   TARGETS        MINPODS   MAXPODS   REPLICAS   AGE
+python-hpa   Deployment/python-backend   cpu: 19%/50%   2         5         2          49m
+```
+
+### Hibatűrés és Rolling update (`1.0 -> 2.0`)
+
+```text
+$ kubectl delete pod python-backend-b885f7b88-296bb -n b31xrs
+pod "python-backend-b885f7b88-296bb" deleted   # Automatikusan pótolta: python-backend-b885f7b88-jtlkf
+
+$ kubectl delete pod nginx-frontend-676fb5cd4c-6sq58 -n b31xrs
+pod "nginx-frontend-676fb5cd4c-6sq58" deleted  # Automatikusan pótolta: nginx-frontend-676fb5cd4c-nwfnn
+
+$ kubectl set image deployment/python-backend python-backend=gdani0/python-homework:2.0 -n b31xrs
+deployment "python-backend" successfully rolled out
+$ curl -s http://10.254.3.176:31415/api/message
+{"application":"Kubernetes homework","message":"Hello from Python v2.0!"}
+```
+
+### Helm ellenőrzés, telepítés, frissítés és eltávolítás
+
+```text
+$ helm lint ./helm/webapp
+1 chart(s) linted, 0 chart(s) failed
+
+$ ./deploy.sh
+NAME: webapp   NAMESPACE: b31xrs   STATUS: deployed   REVISION: 1
+
+# A values.yaml-ban a requestInterval: 1 -> 10 módosítás után:
+$ ./deploy.sh
+Release "webapp" has been upgraded. Happy Helming!
+NAME: webapp   NAMESPACE: b31xrs   STATUS: deployed   REVISION: 2
+
+$ helm uninstall webapp -n b31xrs
+$ kubectl get ns b31xrs
+NAME     STATUS   AGE
+b31xrs   Active   10d
+```
